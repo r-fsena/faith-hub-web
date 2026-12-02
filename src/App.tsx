@@ -1570,7 +1570,7 @@ function App() {
             )}
             <ErrorBoundary fallbackTitle="Erro ao carregar o módulo">
               {activeTab === 'campuses' && <Campuses selectedOrganization={selectedOrganization} />}
-              {activeTab === 'membros' && <Members selectedCampusId={selectedCampusId} selectedOrganization={selectedOrganization} />}
+              {activeTab === 'membros' && <Members selectedCampusId={selectedCampusId} selectedOrganization={selectedOrganization} userRole={isSuperAdmin ? 'SUPERADMIN' : userProfile?.role} />}
               {activeTab.startsWith('secretariat_') && activeTab !== 'secretariat_workspace' && (
                 <FeatureGate flag="secretariat.module_enabled">
                   <Secretariat

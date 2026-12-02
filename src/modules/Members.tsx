@@ -4,6 +4,7 @@ import './Members.css';
 import { useFeatureFlags } from '../context/FeatureFlagContext';
 import { getAuthHeaders } from '../services/apiClient';
 import { MemberTimeline360Modal } from '../components/MemberTimeline360Modal';
+import { CANONICAL_ROLES, canAssignRole, getRoleLabel, isCanonicalRole, normalizeRole } from '../config/userRoles';
 
 // Icons used in Members module
 const SearchIcon = () => (
@@ -60,9 +61,12 @@ interface Member {
 interface MembersProps {
   selectedCampusId?: string;
   selectedOrganization?: any;
+  userRole?: string;
 }
 
-export default function Members({ selectedCampusId = 'all', selectedOrganization }: MembersProps) {
+export default function Members({ selectedCampusId = 'all', selectedOrganization, userRole = 'MEMBER' }: MembersProps) {
+  const assignableRoles = CANONICAL_ROLES.filter(role => canAssignRole(userRole, role));
+  const canConfigurePermissions = ['SUPERADMIN', 'PASTOR', 'ADMIN'].includes(normalizeRole(userRole));
   const [searchTerm, setSearchTerm] = useState('');
   const [members, setMembers] = useState<Member[]>([]);
   const [filterRole, setFilterRole] = useState('Todos');
@@ -79,7 +83,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
     email: '', 
     phone: '',
     birth_date: '',
-    role: 'Membro', 
+    role: 'MEMBER',
     cellGroupId: '', 
     campusIds: ['campus_sede'] as string[],
     address_zip: '',
@@ -538,6 +542,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
   };
 
   const toggleInviteOperational = (permId: string) => {
+    if (!canConfigurePermissions) return;
     setInviteForm(prev => {
       const currentPerms = prev.operational_permissions || [];
       const exists = currentPerms.includes(permId);
@@ -551,6 +556,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
   };
 
   const toggleEditOperational = (permId: string) => {
+    if (!canConfigurePermissions) return;
     setEditOperationalPermissions(prev => {
       const current = prev || [];
       return current.includes(permId) ? current.filter(p => p !== permId) : [...current, permId];
@@ -558,15 +564,16 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
   };
 
   const toggleInviteCampus = (cId: string) => {
+    const fallbackCampus = campusesList.some(c => c.id === selectedCampusId) ? selectedCampusId : campusesList[0]?.id || '';
     setInviteForm(prev => {
-      const currentCampuses = prev.campusIds || ['campus_sede'];
+      const currentCampuses = prev.campusIds || [fallbackCampus];
       if (cId === 'all') {
-        return { ...prev, campusIds: currentCampuses.includes('all') ? ['campus_sede'] : ['all'] };
+        return { ...prev, campusIds: currentCampuses.includes('all') ? [fallbackCampus] : ['all'] };
       }
       let updated = currentCampuses.filter(id => id !== 'all');
       if (updated.includes(cId)) {
         updated = updated.filter(id => id !== cId);
-        if (updated.length === 0) updated = ['campus_sede'];
+        if (updated.length === 0) updated = [fallbackCampus];
       } else {
         updated.push(cId);
       }
@@ -615,7 +622,10 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
     setIsInviting(true);
     try {
       const headers = await getAuthHeaders();
-      const selectedCampuses = inviteForm.campusIds.length > 0 ? inviteForm.campusIds : ['campus_sede'];
+      const selectedCampuses = inviteForm.campusIds.includes('all')
+        ? campusesList.map(campus => campus.id)
+        : inviteForm.campusIds;
+      if (!selectedCampuses.length) throw new Error('Selecione ao menos uma unidade cadastrada.');
       const fullInviteAddr = inviteForm.address_street
         ? `${inviteForm.address_street}, ${inviteForm.address_number || 'S/N'}${inviteForm.address_complement ? ` - ${inviteForm.address_complement}` : ''} - ${inviteForm.address_neighborhood}, ${inviteForm.address_city} - ${inviteForm.address_state}`
         : null;
@@ -625,7 +635,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
         email: inviteForm.email,
         phone: inviteForm.phone || null,
         birth_date: inviteForm.birth_date || null,
-        role: inviteForm.role,
+        role: normalizeRole(inviteForm.role),
         cellGroupId: inviteForm.cellGroupId || null,
         organization_id: selectedOrganization?.id || 'org_default',
         campus_id: selectedCampuses[0] || 'campus_sede',
@@ -638,7 +648,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
         address_neighborhood: inviteForm.address_neighborhood || null,
         address_city: inviteForm.address_city || null,
         address_state: inviteForm.address_state || null,
-        operational_permissions: inviteForm.operational_permissions
+        ...(canConfigurePermissions ? { operational_permissions: inviteForm.operational_permissions } : {})
       };
 
       const resp = await fetch(`${API_URL}/members/invite`, {
@@ -654,7 +664,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
           email: '', 
           phone: '',
           birth_date: '',
-          role: 'Membro', 
+          role: 'MEMBER',
           cellGroupId: '', 
           campusIds: selectedCampusId !== 'all' ? [selectedCampusId] : ['campus_sede'],
           address_zip: '',
@@ -704,9 +714,10 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
       name: formData.get('name'),
       cpf: editAddress.cpf || formData.get('cpf') || null,
       baptismDate: formData.get('baptismDate') || null,
-      role: formData.get('role'),
-      cellGroupId: formData.get('cellGroup') || null,
-      campus_id: selectedCampuses[0] || 'campus_sede',
+      ...(isCanonicalRole(normalizeRole(String(formData.get('role') || memberToEdit.role)))
+        ? { role: normalizeRole(String(formData.get('role') || memberToEdit.role)) } : {}),
+      cellGroupId: formData.get('cellGroupId') || null,
+      campus_id: selectedCampuses.includes('all') ? memberToEdit.campus_id || campusesList[0]?.id : selectedCampuses[0],
       campus_ids: selectedCampuses,
       phone: editAddress.phone || formData.get('phone') || null,
       birth_date: editAddress.birth_date || null,
@@ -718,7 +729,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
       address_neighborhood: editAddress.address_neighborhood || null,
       address_city: editAddress.address_city || null,
       address_state: editAddress.address_state || null,
-      operational_permissions: editOperationalPermissions
+      ...(canConfigurePermissions ? { operational_permissions: editOperationalPermissions } : {})
     };
 
     try {
@@ -797,31 +808,32 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
   };
 
   const getRoleBadge = (role: string) => {
-    const r = (role || 'Membro').toUpperCase();
+    const r = normalizeRole(role);
+    const roleLabel = getRoleLabel(role);
     if (r === 'ADMIN' || r === 'SUPERADMIN') {
       return (
         <span style={{ background: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', padding: '3px 10px', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 800 }}>
-          ⚡ {role || 'ADMIN'}
+          ⚡ {roleLabel}
         </span>
       );
     }
-    if (r.includes('LÍDER') || r.includes('LIDER')) {
+    if (r === 'LEADER') {
       return (
         <span style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', padding: '3px 10px', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 800 }}>
-          👥 {role}
+          👥 {roleLabel}
         </span>
       );
     }
     if (r.includes('PASTOR')) {
       return (
         <span style={{ background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', padding: '3px 10px', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 800 }}>
-          🕊️ {role}
+          🕊️ {roleLabel}
         </span>
       );
     }
     return (
       <span style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #e2e8f0', padding: '3px 10px', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700 }}>
-        {role || 'Membro'}
+        {roleLabel}
       </span>
     );
   };
@@ -838,7 +850,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
   const filteredMembers = members.filter(m => {
     const matchesSearch = (m.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
                           (m.email || '').toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesRole = filterRole === 'Todos' || m.role === filterRole;
+    const matchesRole = filterRole === 'Todos' || normalizeRole(m.role) === filterRole;
     return matchesSearch && matchesRole;
   });
 
@@ -890,7 +902,10 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
             onClick={() => {
               setInviteForm(prev => ({
                 ...prev,
-                campusIds: (prev.campusIds && prev.campusIds.length > 0) ? prev.campusIds : (selectedCampusId !== 'all' ? [selectedCampusId] : ['campus_sede']),
+                campusIds: prev.campusIds.includes('all') ? ['all']
+                  : prev.campusIds.some(id => campusesList.some(c => c.id === id))
+                    ? prev.campusIds.filter(id => campusesList.some(c => c.id === id))
+                    : [campusesList.some(c => c.id === selectedCampusId) ? selectedCampusId : campusesList[0]?.id || ''],
                 operational_permissions: prev.operational_permissions || []
               }));
               setInviteModalOpen(true);
@@ -922,9 +937,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
             style={{ padding: '8px 16px', fontSize: '0.84rem' }}
           >
             <option value="Todos">Todos os Cargos</option>
-            <option value="ADMIN">Administrador</option>
-            <option value="Líder de Célula">Líder de Célula</option>
-            <option value="Membro">Membro comum</option>
+            {CANONICAL_ROLES.map(role => <option key={role} value={role}>{getRoleLabel(role)}</option>)}
           </select>
         </div>
         
@@ -1254,13 +1267,9 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
                         value={inviteForm.role} 
                         onChange={e => setInviteForm({...inviteForm, role: e.target.value})}
                       >
-                        <option value="Membro">Membro Comum</option>
-                        <option value="Líder de Célula">Líder de Célula / GC</option>
-                        <option value="Pastor de Unidade">Pastor de Unidade / Filial</option>
-                        <option value="Pastor Regional">Pastor Regional / Multi-Campi</option>
-                        <option value="Tesouraria">Tesouraria / Finanças</option>
-                        <option value="ADMIN">Administrador Geral</option>
+                        {assignableRoles.map(role => <option key={role} value={role}>{getRoleLabel(role)}</option>)}
                       </select>
+                      <small>O perfil define as funções. O acesso de um pastor a uma ou várias unidades é definido abaixo.</small>
                     </div>
 
                     <div className="form-group-modern">
@@ -1393,7 +1402,7 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
                           <span style={{ fontSize: '1rem' }}>🌐</span>
                           <div>
                             <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-main)' }}>Todas as Unidades</div>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Gestão Global / Pastor Regional</div>
+                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Selecionar todas as unidades cadastradas neste convite</div>
                           </div>
                         </div>
                         <input 
@@ -1629,14 +1638,13 @@ export default function Members({ selectedCampusId = 'all', selectedOrganization
                           Redefinir Senha
                         </button>
                       </div>
-                      <select name="role" className="select-modern" defaultValue={memberToEdit.role || 'Membro'}>
-                        <option value="Membro">Membro Comum</option>
-                        <option value="Líder de Célula">Líder de Célula / GC</option>
-                        <option value="Pastor de Unidade">Pastor de Unidade / Filial</option>
-                        <option value="Pastor Regional">Pastor Regional / Multi-Campi</option>
-                        <option value="Tesouraria">Tesouraria / Finanças</option>
-                        <option value="ADMIN">Administrador Geral</option>
+                      <select name="role" className="select-modern" defaultValue={normalizeRole(memberToEdit.role)}>
+                        {!assignableRoles.some(role => role === normalizeRole(memberToEdit.role)) && (
+                          <option value={normalizeRole(memberToEdit.role)}>{getRoleLabel(memberToEdit.role)} (perfil atual)</option>
+                        )}
+                        {assignableRoles.map(role => <option key={role} value={role}>{getRoleLabel(role)}</option>)}
                       </select>
+                      <small>O perfil não concede acesso a outras igrejas. Revise as unidades e permissões deste usuário.</small>
                     </div>
                   </div>
 
