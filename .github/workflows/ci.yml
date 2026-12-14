@@ -22,5 +22,6 @@ jobs:
       - run: node scripts/check-dependency-policy.cjs
       - run: npm ci
       - run: npm run test:roles
+      - run: npm run test:navigation
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run build

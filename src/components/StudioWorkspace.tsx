@@ -4,6 +4,8 @@ import { getAuthHeaders } from '../services/apiClient';
 import { useStudioExperience } from '../context/StudioExperienceContext';
 import { OperationsOverview } from './OperationsOverview';
 import { ContentOverview } from './ContentOverview';
+import { canAccessStudioDestination } from '../services/studioNavigation';
+import { destinationFor } from '../config/studioDestinations';
 
 const API_URL = import.meta.env.VITE_API_URL || 'https://usl72lj2m5.execute-api.us-east-2.amazonaws.com';
 
@@ -173,9 +175,10 @@ export function StudioWorkspace({
   const [loadingMetrics, setLoadingMetrics] = useState(false);
   const [metricsError, setMetricsError] = useState(false);
 
-  const actions = useMemo(() => config.actions.filter(action =>
-    !action.featureFlag || isFeatureEnabled(action.featureFlag)
-  ), [config.actions, isFeatureEnabled]);
+  const actions = useMemo(() => config.actions
+    .filter(action => canAccessStudioDestination(action.tab, userRole || 'MEMBER', isFeatureEnabled))
+    .map(action => ({ ...action, title: destinationFor(action.tab)?.label || action.title })),
+  [config.actions, isFeatureEnabled, userRole]);
 
   useEffect(() => {
     let active = true;
@@ -345,7 +348,7 @@ export function StudioWorkspace({
               <div className="workspace-empty-state"><strong>Indicadores temporariamente indisponíveis</strong><span>Os atalhos continuam disponíveis para você trabalhar normalmente.</span></div>
             )}
             {metrics.map(metric => (
-              <button key={metric.label} type="button" className={`workspace-metric-card tone-${metric.tone || 'brand'}`} onClick={() => metric.tab && onNavigate(metric.tab)} disabled={!metric.tab}>
+              <button key={metric.label} type="button" className={`workspace-metric-card tone-${metric.tone || 'brand'}`} onClick={() => metric.tab && onNavigate(metric.tab)} disabled={!metric.tab || !canAccessStudioDestination(metric.tab, userRole || 'MEMBER', isFeatureEnabled)}>
                 <span>{metric.label}</span><strong>{metric.value}</strong><small>{metric.helper}</small>
               </button>
             ))}

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useFeatureFlags } from '../context/FeatureFlagContext';
+import { canAccessStudioDestination } from '../services/studioNavigation';
 
 const tabFlags: Record<string, string> = {
   intelligence: 'intelligence.overview',
@@ -10,8 +11,12 @@ const tabFlags: Record<string, string> = {
   pagarme_financeiro: 'financial.credit_card_gateway', secretariat_workspace: 'secretariat.module_enabled'
 };
 
-export function PlanModuleBoundary({ tab, children }: { tab: string; children: ReactNode }) {
+export function PlanModuleBoundary({ tab, children, role }: { tab: string; children: ReactNode; role?: string }) {
   const { isFeatureEnabled, isLoading } = useFeatureFlags();
+  if (role) {
+    if (isLoading) return null;
+    return canAccessStudioDestination(tab, role, isFeatureEnabled) ? <>{children}</> : <div className="portal-card" style={{ padding: 24 }} role="status">Esta área não está disponível para seu perfil ou para esta igreja. Consulte o administrador.</div>;
+  }
   const flag = tabFlags[tab] || (tab.startsWith('kids_') ? 'kids.module_enabled' : tab.startsWith('secretariat_') ? 'secretariat.module_enabled' : undefined);
   if (flag && isLoading) return null;
   if (flag && !isFeatureEnabled(flag)) return <div className="portal-card" style={{ padding: 24 }} role="status">Este módulo não está disponível para esta igreja. Consulte o administrador.</div>;

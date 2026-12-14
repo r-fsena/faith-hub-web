@@ -5,7 +5,8 @@ import IntelligenceReports from './IntelligenceReports';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {getAuthHeaders} from '../../services/apiClient';
 import {useFeatureFlags} from '../../context/FeatureFlagContext';
-import {destinationFor} from '../../components/StudioCommandPalette';
+import {availableIntelligenceViews, selectedIntelligenceView, type IntelligenceView as View} from '../../config/intelligenceNavigation';
+import {canAccessStudioDestination} from '../../services/studioNavigation';
 import './intelligence.css';
 import IntelligenceJourneys from './IntelligenceJourneys';
 import IntelligenceOperations from './IntelligenceOperations';
@@ -14,7 +15,6 @@ import '../financial/foundations.css';
 
 const API=import.meta.env.VITE_API_URL||'https://usl72lj2m5.execute-api.us-east-2.amazonaws.com';
 const MODULE_LABELS:Record<string,string>={home:'Início',profile:'Perfil',welcome:'Boas-vindas',auth:'Entrada',devotionals:'Palavra e estudos',cells:'Células',bible:'Bíblia',prayers:'Orações',events:'Eventos',store:'Loja',giving:'Contribuições',volunteers:'Escalas'};
-type View='overview'|'usage'|'quality'|'activation'|'community'|'actions'|'goals'|'finance'|'operations'|'units'|'history'|'reports'|'calendar'|'capacities'|'alerts';
 interface Metric{key:string;title:string;definition:string;tab:string|null;status:string;value:number|null;previous:number|null;reference:string;coverage:string;sample_suppressed?:boolean;change:{delta:number|null;percent:number|null;reason:string|null};}
 interface Overview{
   period:{start:string;end:string;previousStart:string;previousEnd:string;comparison:string;timezone:string};updated_at:string;
@@ -29,10 +29,15 @@ const lastDay=(value:string)=>new Date(Date.parse(value+'T12:00:00Z')-86400000).
 const time=(value:string|null)=>value?new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'Ainda sem registro';
 const statusLabel=(metric:Metric)=>metric.status==='error'?'Fonte temporariamente indisponível':metric.status==='not_available'?'Não disponível neste escopo':metric.status==='not_measured'?'Medição em formação':metric.status==='insufficient_sample'?'Amostra protegida':metric.reference==='current_state'?'Posição atual do cadastro':metric.coverage==='partial'?'Cobertura parcial do período':'Registros do período';
 
-export default function Intelligence({organizationId,organizationName,campusId,role,onNavigate}:{organizationId:string;organizationName:string;campusId:string;role:string;onNavigate:(tab:string)=>void}){
+export default function Intelligence({organizationId,organizationName,campusId,role,onNavigate,activeView,onViewChange,showViewNavigation=true}:{organizationId:string;organizationName:string;campusId:string;role:string;onNavigate:(tab:string)=>void;activeView?:string;onViewChange?:(view:string)=>void;showViewNavigation?:boolean}){
   const {isFeatureEnabled,isLoading:flagsLoading}=useFeatureFlags();
   const enabled=isFeatureEnabled('intelligence.overview',false),canView=['SUPERADMIN','PASTOR','ADMIN','TREASURER','LEADER'].includes(role);
-  const [view,setView]=useState<View>(role==='TREASURER'?'finance':'overview'),[period,setPeriod]=useState('month'),[refresh,setRefresh]=useState(0);
+  const [internalView,setInternalView]=useState<View>(role==='TREASURER'?'finance':'overview'),[period,setPeriod]=useState('month'),[refresh,setRefresh]=useState(0);
+  const availableViews=availableIntelligenceViews(role,isFeatureEnabled);
+  const requestedView=activeView||internalView;
+  const view:View=selectedIntelligenceView(requestedView,role,isFeatureEnabled)?.id||(role==='TREASURER'?'finance':'overview');
+  function setView(next:View){if(!availableViews.some(item=>item.id===next))return;setInternalView(next);onViewChange?.(next);}
+
   const [data,setData]=useState<Overview|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const request=useRef(0),scope=`${organizationId}:${campusId}:${role}:${period}`,[loadedScope,setLoadedScope]=useState('');
   const heading=useRef<HTMLHeadingElement>(null);
@@ -58,26 +63,13 @@ export default function Intelligence({organizationId,organizationName,campusId,r
   const current=data&&loadedScope===scope?data:null;
   const journeyView=['activation','community','actions','goals'].includes(view);
   const managementView=['finance','operations','units'].includes(view),externalView=journeyView||managementView||['history','reports','calendar','capacities','alerts'].includes(view);
-  const managementViews=([['finance','Finanças','intelligence.finance','financial.cashflow_ledger'],['operations','Operação','intelligence.operations',null],['units','Unidades','intelligence.multicampus','system.multicampus_enabled']] as const).filter(([key,,flag,parent])=>['SUPERADMIN','PASTOR','ADMIN','TREASURER'].includes(role)&&(key!=='operations'||role!=='TREASURER')&&isFeatureEnabled(flag,false)&&(!parent||isFeatureEnabled(parent,false))&&(key!=='finance'||isFeatureEnabled('financial.module_enabled',false)));
-  const extraViews=([
-    ['alerts','Alertas','intelligence.alerts','intelligence.actions'],
-    ['capacities','Capacidades históricas','intelligence.capacities','intelligence.operations'],
-    ['calendar','Agenda e participação','intelligence.calendar','cell_groups.module_enabled'],
-    ['reports','Relatórios','intelligence.reports',null],
-    ['history','Histórico','intelligence.history','members.module_enabled'],
-    ['activation','Ativação','intelligence.activation','members.module_enabled'],
-    ['community','Comunidade','intelligence.member_journey','visitors.module_enabled'],
-    ['actions','Ações','intelligence.actions',null],
-    ['goals','Metas','intelligence.goals',null],
-  ] as const).filter(([key, ,flag,parent])=>(role!=='TREASURER'||key==='reports'||['alerts','actions'].includes(key)&&['intelligence.alerts_advanced','intelligence.alerts','intelligence.actions','intelligence.finance','financial.module_enabled','financial.accounts_ledger'].every(k=>isFeatureEnabled(k,false)))&&(key!=='capacities'||['SUPERADMIN','PASTOR','ADMIN'].includes(role))&&(key!=='calendar'||isFeatureEnabled('intelligence.history',false)&&isFeatureEnabled('members.module_enabled',false))&&isFeatureEnabled(flag,false)&&(!parent||isFeatureEnabled(parent,false)));
-  useEffect(()=>{if((journeyView||['history','reports','calendar','capacities','alerts'].includes(view))&&!extraViews.some(([key])=>key===view))setView('overview');},[view,extraViews.map(([key])=>key).join(':')]);
-  useEffect(()=>{if(managementView&&!managementViews.some(([key])=>key===view))setView(role==='TREASURER'?'finance':'overview');},[view,managementViews.map(([key])=>key).join(':'),role]);
+  const managementViews=availableViews.filter(item=>['finance','operations','units'].includes(item.id)).map(item=>[item.id,item.label] as const);
+  const extraViews=availableViews.filter(item=>!['overview','usage','quality','finance','operations','units'].includes(item.id)).map(item=>[item.id,item.label] as const);
   const maxDaily=useMemo(()=>Math.max(1,...(current?.usage.daily||[]).map(day=>day.people||0)),[current]);
   function permitted(tab:string|null){
     if(!tab)return false;if(tab==='intelligence')return true;
     if(role==='LEADER'&&['membros','visitantes'].includes(tab))return false;
-    const destination=destinationFor(tab);
-    return !!destination&&(!destination.roles||destination.roles.includes(role))&&(!destination.featureFlag||isFeatureEnabled(destination.featureFlag,false));
+    return canAccessStudioDestination(tab,role,isFeatureEnabled);
   }
   function navigate(tab:string|null){if(tab==='intelligence'){setView('usage');heading.current?.focus();}else if(tab&&permitted(tab))onNavigate(tab);}
   if(flagsLoading)return <p role="status">Carregando permissões…</p>;
@@ -88,9 +80,9 @@ export default function Intelligence({organizationId,organizationName,campusId,r
       <div className="intelligence-context"><span>Contexto atual</span><strong>{organizationName}</strong><small>{campusId==='all'?'Consolidado das unidades permitidas':'Unidade selecionada no topo'}{current?.scope.leader_groups_only?' · somente seus grupos':''}</small></div>
     </header>
     <div className="intelligence-toolbar">
-      <nav aria-label="Visões de inteligência">
-        {([...(role==='TREASURER'?[]:([['overview','Resumo executivo'],['usage','Uso do PWA']] as const)),...extraViews.map(([key,label])=>[key,label] as const),...managementViews.map(([key,label])=>[key,label] as const),...(role==='TREASURER'?[]:[['quality','Qualidade e definições'] as const])]).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} className={view===key?'is-active':''} onClick={()=>setView(key)}>{label}</button>)}
-      </nav>
+      {showViewNavigation&&<nav aria-label="Visões de inteligência">
+        {availableViews.map(({id:key,label})=><button type="button" key={key} aria-pressed={view===key} className={view===key?'is-active':''} onClick={()=>setView(key)}>{label}</button>)}
+      </nav>}
       <div className="intelligence-filters">{!['actions','goals','calendar','alerts'].includes(view)&&<label>Período<select value={period} onChange={e=>setPeriod(e.target.value)}>
         <option value="month">Mês atual · dias completos</option><option value="last_month">Último mês encerrado</option><option value="7d">Últimos 7 dias completos</option><option value="30d">Últimos 30 dias completos</option>
       </select></label>}<button type="button" className="intelligence-button" disabled={loading&&!externalView} onClick={()=>setRefresh(value=>value+1)}>{loading&&!externalView?'Atualizando…':'Atualizar'}</button></div>
