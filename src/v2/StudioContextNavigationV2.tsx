@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useFeatureFlags } from '../context/FeatureFlagContext';
 import { destinationFor, type StudioDestination } from '../components/StudioCommandPalette';
 import './studio-v2.css';
+import { canAccessStudioDestination } from '../services/studioNavigation';
 
 interface NavigationGroupV2 {
   rootTab: string;
@@ -66,11 +67,9 @@ interface StudioContextNavigationV2Props {
   onNavigate: (tab: string) => void;
 }
 
-function canDisplay(destination: StudioDestination | undefined, role: string, isFeatureEnabled: (key: string) => boolean, isDemo: boolean): boolean {
+function canDisplay(destination: StudioDestination | undefined, role: string, isFeatureEnabled: (key: string) => boolean): boolean {
   if (!destination) return false;
-  if (destination.roles && !destination.roles.includes(role)) return false;
-  if (isDemo) return true;
-  return !destination.featureFlag || isFeatureEnabled(destination.featureFlag);
+  return canAccessStudioDestination(destination.tab, role, isFeatureEnabled);
 }
 
 function resolveGroup(activeTab: string): NavigationGroupV2 | undefined {
@@ -80,7 +79,7 @@ function resolveGroup(activeTab: string): NavigationGroupV2 | undefined {
 }
 
 export default function StudioContextNavigationV2({
-  activeTab, role, isDemo = false, onNavigate
+  activeTab, role, onNavigate
 }: StudioContextNavigationV2Props) {
   const { isFeatureEnabled, isLoading } = useFeatureFlags();
   const normalizedRole = String(role || 'MEMBER').toUpperCase();
@@ -90,8 +89,8 @@ export default function StudioContextNavigationV2({
     if (!group) return [];
     return group.tabs
       .map(tab => destinationFor(tab))
-      .filter((destination): destination is StudioDestination => canDisplay(destination, normalizedRole, isFeatureEnabled, isDemo));
-  }, [group, isDemo, isFeatureEnabled, normalizedRole]);
+      .filter((destination): destination is StudioDestination => canDisplay(destination, normalizedRole, isFeatureEnabled));
+  }, [group, isFeatureEnabled, normalizedRole]);
 
   // Only destinations depend on module flags. The standard Studio navigation has no v1 fallback.
   if (isLoading || !group) return null;

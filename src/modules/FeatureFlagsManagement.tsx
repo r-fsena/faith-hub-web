@@ -1,3 +1,4 @@
+import { TWO_LEVEL_NAVIGATION_FLAG } from '../services/studioNavigation';
 import React, { useState, useMemo } from 'react';
 import { useFeatureFlags } from '../context/FeatureFlagContext';
 import { type Organization } from './OrganizationSelector';
@@ -88,7 +89,7 @@ export const FeatureFlagsManagement: React.FC<FeatureFlagsManagementProps> = ({
   const handleApplyContract = async () => {
     if (!window.confirm('Reativar os recursos contratados neste ambiente?')) return;
     setIsProcessing(true);
-    const updates = catalog.filter(item => item.contracted === true && item.key !== 'system.plan_entitlements')
+    const updates = catalog.filter(item => item.contracted === true && item.key !== 'system.plan_entitlements' && item.key !== TWO_LEVEL_NAVIGATION_FLAG)
       .map(item => ({ feature_key: item.key, is_enabled: true }));
     const ok = await batchUpdateFlags(updates);
     setIsProcessing(false);

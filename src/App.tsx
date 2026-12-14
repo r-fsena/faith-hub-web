@@ -39,7 +39,8 @@ import { StudioWorkspace, type StudioWorkspaceKind } from './components/StudioWo
 import { StudioExperienceProvider } from './context/StudioExperienceContext';
 import { StudioCommandPalette, StudioFavoritesNav, StudioSearchTrigger } from './components/StudioCommandPalette';
 import { StudioHelpButton, StudioOnboardingCard, StudioOnboardingModal } from './components/StudioOnboarding';
-import { canonicalStudioUrl, STUDIO_VERSION } from './services/studioNavigation';
+import { canonicalStudioUrl, STUDIO_VERSION, STUDIO_AREAS, studioAreaFor, studioLocation, canAccessStudioDestination, normalizeStudioTab } from './services/studioNavigation';
+import { StudioNavigationMode, StudioTwoLevelNavigation, StudioLocationTitle } from './components/StudioTwoLevelNavigation';
 import { getAuthHeaders } from './services/apiClient';
 import { SignOutIcon, StudioAccountMenu } from './components/StudioAccountMenu';
 import { PublicJourneyOnboarding } from './components/PublicJourney';
@@ -115,140 +116,11 @@ const ArchiveIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="nav-icon"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
 );
 
-// Navigation Structure
-export interface NavigationItem {
-  id: string;
-  label: string;
-  icon: React.ComponentType;
-  featureFlagKey?: string;
-  visibleWhenAny?: string[];
-  allowedRoles?: string[];
-  matchTabs?: string[];
-}
-
-export interface NavigationCategory {
-  category: string;
-  items: NavigationItem[];
-}
-
-const navigationGroups: NavigationCategory[] = [
-  {
-    category: 'Geral',
-    items: [
-      { id: 'dashboard', label: 'Início', icon: DashboardIcon },
-      { id: 'intelligence', label: 'Inteligência', icon: IntelligenceIcon, featureFlagKey: 'intelligence.overview', allowedRoles: ['SUPERADMIN','PASTOR','ADMIN','TREASURER','LEADER'] },
-    ]
-  },
-  {
-    category: 'Áreas de trabalho',
-    items: [
-      {
-        id: 'people_workspace',
-        label: 'Pessoas',
-        icon: UsersIcon,
-        visibleWhenAny: ['members.module_enabled', 'cell_groups.module_enabled', 'prayers.module_enabled'],
-        matchTabs: ['membros', 'celulas', 'pastoral_radar', 'visitantes', 'oracoes']
-      },
-      {
-        id: 'ministries_workspace',
-        label: 'Equipes & Ministérios',
-        icon: HeartIcon,
-        visibleWhenAny: ['ministries.module_enabled', 'volunteers.module_enabled', 'kids.module_enabled'],
-        matchTabs: ['ministerios', 'escalas', 'kids_workspace', 'kids_salas', 'kids_checkin', 'kids_chamados', 'kids_familias', 'kids_config_salas', 'kids_relatorios', 'kids_ministerio']
-      },
-      {
-        id: 'secretariat_workspace',
-        label: 'Secretaria',
-        icon: ArchiveIcon,
-        featureFlagKey: 'secretariat.module_enabled',
-        matchTabs: ['secretariat_overview', 'secretariat_records', 'secretariat_movements', 'secretariat_documents', 'secretariat_baptisms', 'secretariat_templates']
-      },
-      {
-        id: 'content_workspace',
-        label: 'Conteúdo & Comunicação',
-        icon: BookIcon,
-        visibleWhenAny: ['events.module_enabled', 'broadcasts.module_enabled', 'devotionals.module_enabled', 'studies.module_enabled', 'bible.module_enabled'],
-        matchTabs: ['eventos', 'transmissoes', 'devocionais', 'estudos', 'bible_config']
-      },
-      {
-        id: 'operations_workspace',
-        label: 'Loja & Operações',
-        icon: CartIcon,
-        featureFlagKey: 'pdv.module_enabled',
-        matchTabs: ['pdv_produtos', 'pdv_estoque', 'pdv_pedidos']
-      },
-      {
-        id: 'finance_workspace',
-        label: 'Finanças',
-        icon: CreditCardIcon,
-        featureFlagKey: 'financial.module_enabled',
-        allowedRoles: ['SUPERADMIN', 'PASTOR', 'ADMIN', 'TREASURER'],
-        matchTabs: ['financial_treasury', 'financial_projects', 'pagarme_financeiro']
-      },
-    ]
-  },
-  {
-    category: 'Organização',
-    items: [
-      {
-        id: 'administration_workspace',
-        label: 'Administração',
-        icon: SettingsIcon,
-        allowedRoles: ['SUPERADMIN', 'PASTOR', 'ADMIN'],
-        matchTabs: ['church_branding', 'campuses', 'feature_flags', 'security_audit', 'configuracoes', 'my_subscription']
-      }
-    ]
-  }
-];
-
-const navigationContext: Record<string, { area: string; title: string }> = {
-  dashboard: { area: 'Início', title: 'Visão geral' },
-  intelligence: { area: 'Inteligência', title: 'Visões e acompanhamento' },
-  people_workspace: { area: 'Pessoas', title: 'Visão geral' },
-  membros: { area: 'Pessoas', title: 'Membros' },
-  visitantes: { area: 'Pessoas', title: 'Visitantes & acolhimento' },
-  pastoral_radar: { area: 'Pessoas', title: 'Cuidado pastoral' },
-  celulas: { area: 'Pessoas', title: 'Células & redes' },
-  oracoes: { area: 'Pessoas', title: 'Orações & intercessão' },
-  ministries_workspace: { area: 'Equipes & Ministérios', title: 'Visão geral' },
-  ministerios: { area: 'Equipes & Ministérios', title: 'Ministérios & voluntários' },
-  escalas: { area: 'Equipes & Ministérios', title: 'Escalas' },
-  kids_workspace: { area: 'Equipes & Ministérios', title: 'Ministério Infantil' },
-  kids_salas: { area: 'Ministério Infantil', title: 'Salas ao vivo' },
-  kids_checkin: { area: 'Ministério Infantil', title: 'Check-in' },
-  kids_chamados: { area: 'Ministério Infantil', title: 'Chamados de responsáveis' },
-  kids_familias: { area: 'Ministério Infantil', title: 'Famílias & crianças' },
-  kids_config_salas: { area: 'Ministério Infantil', title: 'Configuração de salas' },
-  kids_relatorios: { area: 'Ministério Infantil', title: 'Relatórios' },
-  kids_ministerio: { area: 'Equipes & Ministérios', title: 'Ministério Infantil' },
-  secretariat_workspace: { area: 'Secretaria', title: 'Visão geral' },
-  secretariat_overview: { area: 'Secretaria', title: 'Painel detalhado' },
-  secretariat_records: { area: 'Secretaria', title: 'Pessoas & registros' },
-  secretariat_movements: { area: 'Secretaria', title: 'Movimentações & transferências' },
-  secretariat_documents: { area: 'Secretaria', title: 'Documentos' },
-  secretariat_baptisms: { area: 'Secretaria', title: 'Batismos' },
-  secretariat_templates: { area: 'Secretaria', title: 'Modelos' },
-  content_workspace: { area: 'Conteúdo & Comunicação', title: 'Visão geral' },
-  eventos: { area: 'Conteúdo & Comunicação', title: 'Eventos & jornadas' },
-  transmissoes: { area: 'Conteúdo & Comunicação', title: 'Cultos & transmissões' },
-  devocionais: { area: 'Conteúdo & Comunicação', title: 'Devocionais' },
-  estudos: { area: 'Conteúdo & Comunicação', title: 'Estudos & mídias' },
-  bible_config: { area: 'Conteúdo & Comunicação', title: 'Bíblia' },
-  operations_workspace: { area: 'Loja & Operações', title: 'Visão geral' },
-  pdv_produtos: { area: 'Loja & Operações', title: 'Produtos' },
-  pdv_estoque: { area: 'Loja & Operações', title: 'Estoque' },
-  pdv_pedidos: { area: 'Loja & Operações', title: 'Monitor de pedidos' },
-  finance_workspace: { area: 'Finanças', title: 'Visão geral' },
-  financial_treasury: { area: 'Finanças', title: 'Tesouraria & DRE' },
-  financial_projects: { area: 'Finanças', title: 'Campanhas & projetos' },
-  pagarme_financeiro: { area: 'Finanças', title: 'Gateway de pagamento' },
-  administration_workspace: { area: 'Administração', title: 'Visão geral' },
-  campuses: { area: 'Administração', title: 'Igreja & unidades' },
-  church_branding: { area: 'Administração', title: 'Marca & PWA' },
-  feature_flags: { area: 'Administração', title: 'Módulos da plataforma' },
-  security_audit: { area: 'Administração', title: 'Auditoria & LGPD' },
-  my_subscription: { area: 'Administração', title: 'Assinatura Faith-Hub' },
-  configuracoes: { area: 'Administração', title: 'Configurações avançadas' }
+// Areas and destinations share the same catalog used by search and contextual navigation.
+const areaIcons: Record<string, React.ComponentType> = {
+  dashboard: DashboardIcon, intelligence: IntelligenceIcon, people_workspace: UsersIcon,
+  ministries_workspace: HeartIcon, secretariat_workspace: ArchiveIcon, content_workspace: BookIcon,
+  operations_workspace: CartIcon, finance_workspace: CreditCardIcon, administration_workspace: SettingsIcon
 };
 
 const workspaceKindsByTab: Record<string, StudioWorkspaceKind> = {
@@ -280,50 +152,43 @@ const SidebarNav: React.FC<SidebarNavProps> = ({
   const { isFeatureEnabled } = useFeatureFlags();
   const normalizedRole = isSuperAdmin ? 'SUPERADMIN' : normalizeStudioRole(userRole);
 
-  const filteredGroups = navigationGroups
-    .map(group => {
-      const visibleItems = group.items
-        .filter(item => !item.allowedRoles || item.allowedRoles.includes(normalizedRole))
-        .filter(item => {
-          if (item.featureFlagKey && !isFeatureEnabled(item.featureFlagKey)) return false;
-          if (item.visibleWhenAny && !item.visibleWhenAny.some(flag => isFeatureEnabled(flag))) return false;
-          return true;
-        });
-
-      return { ...group, items: visibleItems };
-    })
-    .filter(group => group.items.length > 0);
+  const filteredGroups = ['Geral', 'Áreas de trabalho', 'Organização'].map(category => ({
+    category,
+    items: STUDIO_AREAS.filter(area => area.category === category && canAccessStudioDestination(area.tab, normalizedRole, isFeatureEnabled))
+  })).filter(group => group.items.length);
 
   return (
-    <div className="sidebar-nav">
+    <nav id="studio-primary-nav" className="sidebar-nav" aria-label="Áreas do Studio">
       <StudioFavoritesNav role={normalizedRole} onCloseMobile={() => setIsMobileSidebarOpen(false)} />
       {filteredGroups.map((group, gIdx) => (
         <div key={gIdx}>
           <div className="nav-category">{group.category}</div>
           {group.items.map(item => {
-            const IconComponent = item.icon;
-            const isItemActive = activeTab === item.id || Boolean(item.matchTabs?.includes(activeTab));
+            const IconComponent = areaIcons[item.tab];
+            const isItemActive = studioAreaFor(activeTab)?.tab === item.tab;
 
             return (
               <button
-                key={item.id}
+                key={item.tab}
                 className={`nav-item-btn ${isItemActive ? 'active' : ''}`}
                 aria-current={isItemActive ? 'page' : undefined}
+                aria-label={studioLocation(item.tab).area}
+                title={studioLocation(item.tab).area}
                 onClick={() => {
-                  setActiveTab(item.id);
+                  setActiveTab(item.tab);
                   setIsMobileSidebarOpen(false);
                 }}
               >
                 <div className="nav-item-left">
                   <IconComponent />
-                  <span>{item.label}</span>
+                  <span className="studio-nav-label">{studioLocation(item.tab).area}</span>
                 </div>
               </button>
             );
           })}
         </div>
       ))}
-    </div>
+    </nav>
   );
 };
 
@@ -334,7 +199,8 @@ function App() {
     ? (new URLSearchParams(window.location.search).get('tab') || localStorage.getItem('faithhub_studio_last_tab') || 'dashboard')
     : 'dashboard';
 
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const [activeTab, setActiveTab] = useState(normalizeStudioTab(initialTab));
+  const [intelligenceView, setIntelligenceView] = useState(() => new URLSearchParams(window.location.search).get('view') || '');
   const [isAuthenticated, setIsAuthenticated] = useState(isDemo);
   const [isLoadingAuth, setIsLoadingAuth] = useState(!isDemo);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -388,15 +254,27 @@ function App() {
   // Calendar State
   const [selectedCalDay, setSelectedCalDay] = useState(new Date().getDate());
 
-  const navigateToTab = useCallback((tab: string) => {
+  const navigateToTab = useCallback((requestedTab: string) => {
+    const tab = normalizeStudioTab(requestedTab);
     if (!tab || tab === activeTab) return;
     if (typeof window !== 'undefined') {
       const url = canonicalStudioUrl(window.location.href);
       url.searchParams.set('tab', tab);
+      if (tab !== 'intelligence') url.searchParams.delete('view');
       window.history.pushState({ studioTab: tab, studioVersion: STUDIO_VERSION }, '', url);
     }
     setActiveTab(tab);
   }, [activeTab]);
+
+  const navigateToIntelligenceView = useCallback((view: string) => {
+    if (activeTab === 'intelligence' && intelligenceView === view) return;
+    const url = canonicalStudioUrl(window.location.href);
+    url.searchParams.set('tab', 'intelligence');
+    url.searchParams.set('view', view);
+    window.history.pushState({ studioTab: 'intelligence', studioVersion: STUDIO_VERSION }, '', url);
+    setActiveTab('intelligence');
+    setIntelligenceView(view);
+  }, [activeTab, intelligenceView]);
 
   // Dashboard Live Stats State (Zero Mock)
   const [dashboardStats, setDashboardStats] = useState<{
@@ -443,8 +321,10 @@ function App() {
     localStorage.setItem('faithhub_studio_last_tab', activeTab);
     const url = new URL(window.location.href);
     url.searchParams.set('tab', activeTab);
+    if (activeTab === 'intelligence' && intelligenceView) url.searchParams.set('view', intelligenceView);
+    else url.searchParams.delete('view');
     window.history.replaceState({ ...window.history.state, studioTab: activeTab, studioVersion: STUDIO_VERSION }, '', canonicalStudioUrl(url.href));
-  }, [activeTab]);
+  }, [activeTab, intelligenceView]);
 
   useEffect(() => {
     const normalizeLocation = () => {
@@ -457,7 +337,8 @@ function App() {
     normalizeLocation();
     const handleHistoryNavigation = () => {
       const url = normalizeLocation();
-      setActiveTab(url.searchParams.get('tab') || 'dashboard');
+      setActiveTab(normalizeStudioTab(url.searchParams.get('tab') || 'dashboard'));
+      setIntelligenceView(url.searchParams.get('view') || '');
     };
     window.addEventListener('popstate', handleHistoryNavigation);
     return () => window.removeEventListener('popstate', handleHistoryNavigation);
@@ -900,7 +781,7 @@ function App() {
   const selectedCampusName = selectedCampusId === 'all' 
     ? 'Todas as Unidades' 
     : campuses.find(c => c.id === selectedCampusId)?.name || 'Unidade Selecionada';
-  const currentNavigation = navigationContext[activeTab] || { area: 'Studio', title: 'Área de trabalho' };
+  const currentNavigation = studioLocation(activeTab);
   const canAccessAdministration = isSuperAdmin || ['PASTOR', 'ADMIN'].includes(String(userProfile?.role || '').toUpperCase());
 
   return (
@@ -917,7 +798,8 @@ function App() {
         membersCount={dashboardStats.membersCount}
         brandingConfigured={Boolean(churchSettings.logo_icon_url || (churchSettings.church_name && churchSettings.church_name !== 'Minha Igreja'))}
       >
-      <div className="app-container" data-studio-version={STUDIO_VERSION} style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+      <StudioNavigationMode key={`${selectedOrganization.id}:${userProfile?.id || 'studio-user'}`} preferenceKey={`faithhub_studio_navigation:${selectedOrganization.id}:${userProfile?.id || 'studio-user'}`}>{(twoLevelEnabled, primaryCollapsed, togglePrimary) => (
+      <div className={`app-container ${twoLevelEnabled ? 'studio-two-level' : ''} ${twoLevelEnabled && primaryCollapsed ? 'studio-primary-collapsed' : ''}`} data-studio-version={STUDIO_VERSION} style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
       
       {/* ========================================================
           MASTER ADMIN IMPERSONATION BANNER (TOP BAR)
@@ -985,7 +867,7 @@ function App() {
       )}
 
       {/* Main Admin Area */}
-      <div style={{ display: 'flex', flex: 1, minHeight: 'calc(100vh - 37px)', position: 'relative' }}>
+      <div className="studio-admin-body" style={{ display: 'flex', flex: 1, minHeight: 'calc(100vh - 37px)', position: 'relative' }}>
         
         {/* Mobile Sidebar Backdrop */}
         <div 
@@ -1024,9 +906,17 @@ function App() {
             </div>
           </div>
 
+          {twoLevelEnabled && <button type="button" className="studio-primary-collapse" onClick={togglePrimary} aria-expanded={!primaryCollapsed} aria-controls="studio-primary-nav" aria-label={primaryCollapsed ? 'Expandir menus' : 'Recolher menus'} title={primaryCollapsed ? 'Expandir menus' : 'Recolher menus'}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>{primaryCollapsed ? <path d="m13 9 3 3-3 3"/> : <path d="m16 9-3 3 3 3"/>}</svg>
+            <span className="studio-collapse-label">Recolher menus</span>
+          </button>}
+
           {/* Multi-Campus Switcher Pill */}
-          <div style={{ padding: '0 16px 12px 16px', position: 'relative' }}>
+          <div className="studio-campus-switcher" style={{ padding: '0 16px 12px 16px', position: 'relative' }}>
             <button
+              className="studio-campus-trigger"
+              aria-label={`Unidade atual: ${selectedCampusName}`}
+              title={selectedCampusName}
               onClick={() => setIsCampusDropdownOpen(!isCampusDropdownOpen)}
               style={{
                 width: '100%',
@@ -1046,7 +936,7 @@ function App() {
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
                 <span style={{ color: 'var(--accent-primary)', display: 'flex' }}><BuildingIcon /></span>
-                <span style={{ whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>
+                <span className="studio-campus-name" style={{ whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>
                   {selectedCampusName}
                 </span>
               </div>
@@ -1055,7 +945,7 @@ function App() {
 
             {/* Dropdown Menu */}
             {isCampusDropdownOpen && (
-              <div style={{
+              <div className="studio-campus-options" style={{
                 position: 'absolute',
                 top: 'calc(100% - 6px)',
                 left: '16px',
@@ -1152,7 +1042,7 @@ function App() {
                 <div className="user-avatar-circle">
                   {formattedUserName.charAt(0)}
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <div className="studio-user-info">
                   <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)' }}>{formattedUserName}</span>
                   <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                     {isSuperAdmin ? 'Administrador Master' : (userProfile?.role || 'Liderança')}
@@ -1165,12 +1055,19 @@ function App() {
                 </button>
               )}
             </div>
-            <button type="button" className="studio-sign-out" disabled={isSigningOut} onClick={() => { void handleSignOut(); }}>
-              <SignOutIcon />{isSigningOut ? 'Saindo…' : 'Sair da conta'}
+            <button type="button" className="studio-sign-out" aria-label={isSigningOut ? 'Saindo…' : 'Sair da conta'} title="Sair da conta" disabled={isSigningOut} onClick={() => { void handleSignOut(); }}>
+              <SignOutIcon /><span className="studio-sign-out-label">{isSigningOut ? 'Saindo…' : 'Sair da conta'}</span>
             </button>
             {signOutError && <p className="studio-sign-out-error" role="alert">{signOutError}</p>}
           </div>
         </aside>
+        {twoLevelEnabled && <StudioTwoLevelNavigation
+          activeTab={activeTab}
+          role={isSuperAdmin ? 'SUPERADMIN' : (userProfile?.role || 'MEMBER')}
+          intelligenceView={intelligenceView}
+          onNavigate={navigateToTab}
+          onIntelligenceView={navigateToIntelligenceView}
+        />}
 
         {/* ========================================================
             MAIN CONTENT AREA
@@ -1192,20 +1089,10 @@ function App() {
                 <span>{selectedOrganization.name}</span>
                 <span className="studio-breadcrumb-separator">/</span>
                 <button type="button" onClick={() => {
-                  const workspaceByArea: Record<string, string> = {
-                    'Pessoas': 'people_workspace',
-                    'Equipes & Ministérios': 'ministries_workspace',
-                    'Ministério Infantil': 'kids_workspace',
-                    'Secretaria': 'secretariat_workspace',
-                    'Conteúdo & Comunicação': 'content_workspace',
-                    'Loja & Operações': 'operations_workspace',
-                    'Finanças': 'finance_workspace',
-                    'Administração': 'administration_workspace'
-                  };
-                  navigateToTab(workspaceByArea[currentNavigation.area] || 'dashboard');
+                  navigateToTab(studioAreaFor(activeTab)?.tab || 'dashboard');
                 }}>{currentNavigation.area}</button>
                 <span className="studio-breadcrumb-separator">/</span>
-                <strong>{currentNavigation.title}</strong>
+                <strong><StudioLocationTitle activeTab={activeTab} view={intelligenceView} role={isSuperAdmin ? 'SUPERADMIN' : (userProfile?.role || 'MEMBER')} /></strong>
               </div>
             </div>
 
@@ -1237,14 +1124,14 @@ function App() {
           {/* Page Container */}
           <div className="page-container">
             <PublicJourneyOnboarding organizationId={selectedOrganization.id} onNavigate={navigateToTab} />
-            <Suspense fallback={null}>
+            {!twoLevelEnabled && <Suspense fallback={null}>
                 <StudioContextNavigationV2
                   activeTab={activeTab}
                   role={isSuperAdmin ? 'SUPERADMIN' : String(userProfile?.role || 'MEMBER').toUpperCase()}
                   isDemo={isDemo}
                   onNavigate={navigateToTab}
                 />
-            </Suspense>
+            </Suspense>}
             {activeTab === 'dashboard' && (
               <div className="animate-fade-in dashboard-grid-layout">
                 {/* ==========================================
@@ -1554,8 +1441,8 @@ function App() {
             {/* ==========================================
                 ACTIVE MODULE RENDERERS (Multi-Campus Enabled)
                 ========================================== */}
-            <PlanModuleBoundary tab={activeTab}>
-            {activeTab === 'intelligence' && <Intelligence organizationId={selectedOrganization?.id || 'org_default'} organizationName={selectedOrganization?.name || 'Sua igreja'} campusId={selectedCampusId} role={isSuperAdmin ? 'SUPERADMIN' : String(userProfile?.role || 'MEMBER').toUpperCase()} onNavigate={navigateToTab} />}
+            <PlanModuleBoundary tab={activeTab} role={isSuperAdmin ? 'SUPERADMIN' : (userProfile?.role || 'MEMBER')}>
+            {activeTab === 'intelligence' && <Intelligence activeView={intelligenceView} onViewChange={navigateToIntelligenceView} showViewNavigation={!twoLevelEnabled} organizationId={selectedOrganization?.id || 'org_default'} organizationName={selectedOrganization?.name || 'Sua igreja'} campusId={selectedCampusId} role={isSuperAdmin ? 'SUPERADMIN' : String(userProfile?.role || 'MEMBER').toUpperCase()} onNavigate={navigateToTab} />}
             {workspaceKindsByTab[activeTab] && (
               <StudioWorkspace
                 kind={workspaceKindsByTab[activeTab]}
@@ -1661,7 +1548,6 @@ function App() {
               )}
               {activeTab === 'security_audit' && <SecurityAuditLogs selectedOrganization={selectedOrganization} />}
             </ErrorBoundary>
-            </PlanModuleBoundary>
 
             {/* Settings View */}
             {activeTab === 'configuracoes' && (
@@ -1678,10 +1564,12 @@ function App() {
                 </button>
               </div>
             )}
+            </PlanModuleBoundary>
           </div>
         </main>
       </div>
     </div>
+      )}</StudioNavigationMode>
       <StudioCommandPalette
         organizationId={selectedOrganization.id}
         campusId={selectedCampusId}
