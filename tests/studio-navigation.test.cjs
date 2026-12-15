@@ -40,3 +40,26 @@ test('intelligence views honor combined dependencies and finance-only access', (
   assert.equal(selectedIntelligenceView('usage', 'TREASURER', () => true).id, 'finance');
   assert.equal(selectedIntelligenceView('not-a-view', 'ADMIN', () => true).id, 'overview');
 });
+
+const { resolveStudioNavigationPresentation: presentation, studioNavigationItems: items } = require('../src/services/studioNavigationPresentation.ts');
+test('presentation requires its existing flag and an explicit valid object configuration', () => {
+  for (const config of [undefined, null, false, 'flyout', [], ['flyout'], {}, { navigation_mode: 'unknown' }, { navigation_mode: 'sidebar' }]) {
+    assert.equal(presentation(true, config), 'sidebar');
+    assert.equal(presentation(false, config), 'legacy');
+  }
+  assert.equal(presentation(true, { navigation_mode: 'flyout', unrelated: 1 }), 'flyout');
+  assert.equal(presentation(false, { navigation_mode: 'flyout' }), 'legacy');
+});
+test('shared submenu catalog keeps every available child and honors restricted module combinations', () => {
+  for (const role of ['SUPERADMIN','PASTOR','ADMIN','TREASURER','LEADER','VOLUNTEER','MEMBER']) {
+    for (const area of STUDIO_AREAS) {
+      const result = items(area.tab, role, () => true);
+      if (area.tab === 'intelligence') assert.deepEqual(result.map(item => item.key), allowed(area.tab, role, () => true) ? views(role, () => true).map(item => item.id) : []);
+      else assert.deepEqual(result.map(item => item.key), allowed(area.tab, role, () => true) ? [area.tab, ...area.sections].filter(tab => allowed(tab, role, () => true)) : []);
+    }
+  }
+  const kidsOnly = items('ministries_workspace', 'ADMIN', enabled('kids.module_enabled'));
+  assert.ok(kidsOnly.some(item => item.key === 'kids_workspace'));
+  assert.ok(kidsOnly.every(item => item.key === 'ministries_workspace' || item.group === 'Ministério Infantil'));
+  assert.deepEqual(items('not-an-area', 'ADMIN', () => true), []);
+});

@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { useFeatureFlags } from '../context/FeatureFlagContext';
 import { destinationFor } from '../config/studioDestinations';
-import { availableIntelligenceViews, selectedIntelligenceView } from '../config/intelligenceNavigation';
-import { canAccessStudioDestination, normalizeStudioTab, studioAreaFor, studioLocation, TWO_LEVEL_NAVIGATION_FLAG } from '../services/studioNavigation';
+import { selectedIntelligenceView } from '../config/intelligenceNavigation';
+import { studioAreaFor, studioLocation, TWO_LEVEL_NAVIGATION_FLAG } from '../services/studioNavigation';
+import { resolveStudioNavigationPresentation, selectedStudioNavigationItem, studioNavigationItems, type StudioNavigationPresentation } from '../services/studioNavigationPresentation';
 import './studio-two-level.css';
 
-export function StudioNavigationMode({ preferenceKey, children }: { preferenceKey: string; children: (enabled: boolean, collapsed: boolean, toggle: () => void) => ReactNode }) {
-  const { isFeatureEnabled, isLoading } = useFeatureFlags();
+export function StudioNavigationMode({ preferenceKey, children }: { preferenceKey: string; children: (enabled: boolean, collapsed: boolean, toggle: () => void, presentation: StudioNavigationPresentation) => ReactNode }) {
+  const { isFeatureEnabled, isLoading, getFeatureConfig } = useFeatureFlags();
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(preferenceKey) !== 'expanded'; } catch { return true; }
   });
@@ -15,7 +16,8 @@ export function StudioNavigationMode({ preferenceKey, children }: { preferenceKe
     setCollapsed(next);
     try { localStorage.setItem(preferenceKey, next ? 'collapsed' : 'expanded'); } catch { /* Optional local preference. */ }
   };
-  return children(!isLoading && isFeatureEnabled(TWO_LEVEL_NAVIGATION_FLAG, false), collapsed, toggle);
+  const presentation = resolveStudioNavigationPresentation(!isLoading && isFeatureEnabled(TWO_LEVEL_NAVIGATION_FLAG, false), getFeatureConfig<unknown>(TWO_LEVEL_NAVIGATION_FLAG));
+  return children(presentation !== 'legacy', presentation === 'flyout' || collapsed, toggle, presentation);
 }
 
 export function StudioLocationTitle({ activeTab, view, role }: { activeTab: string; view: string; role: string }) {
@@ -34,17 +36,11 @@ interface Props {
 export function StudioTwoLevelNavigation({ activeTab, role, intelligenceView, onNavigate, onIntelligenceView }: Props) {
   const { isFeatureEnabled, isLoading } = useFeatureFlags();
   const area = studioAreaFor(activeTab);
-  if (isLoading || !area || !canAccessStudioDestination(area.tab, role, isFeatureEnabled)) return null;
+  if (isLoading || !area) return null;
   const intelligence = area.tab === 'intelligence';
-  const items = intelligence
-    ? availableIntelligenceViews(role, isFeatureEnabled).map(view => ({ key: view.id, label: view.label, group: '' }))
-    : [area.tab, ...area.sections].filter(tab => canAccessStudioDestination(tab, role, isFeatureEnabled)).map(tab => ({
-      key: tab,
-      label: tab === area.tab ? 'Visão geral' : destinationFor(tab)!.label,
-      group: tab.startsWith('kids_') ? 'Ministério Infantil' : ''
-    }));
+  const items = studioNavigationItems(area.tab, role, isFeatureEnabled);
   if (!items.length) return null;
-  const selected = intelligence ? selectedIntelligenceView(intelligenceView, role, isFeatureEnabled)?.id : normalizeStudioTab(activeTab);
+  const selected = selectedStudioNavigationItem(area.tab, activeTab, intelligenceView, role, isFeatureEnabled);
   const navigate = (key: string) => intelligence ? onIntelligenceView(key) : onNavigate(key);
   const label = destinationFor(area.tab)!.label;
   return (

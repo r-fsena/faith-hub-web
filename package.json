@@ -23,7 +23,9 @@
     "test:costs-schedules": "node tests/costs-schedules.browser.cjs",
     "preview:navigation": "node scripts/preview-studio-navigation.mjs",
     "test:navigation": "node --test tests/studio-navigation.test.cjs",
-    "test:navigation:browser": "node tests/studio-navigation.browser.cjs"
+    "test:navigation:browser": "node tests/studio-navigation.browser.cjs",
+    "preview:navigation:flyout": "node scripts/preview-studio-navigation.mjs --flyout",
+    "test:navigation:flyout": "node tests/studio-flyout.browser.cjs"
   },
   "dependencies": {
     "aws-amplify": "^6.22.2",
