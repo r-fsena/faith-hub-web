@@ -40,6 +40,9 @@ import { StudioExperienceProvider } from './context/StudioExperienceContext';
 import { StudioCommandPalette, StudioFavoritesNav, StudioSearchTrigger } from './components/StudioCommandPalette';
 import { StudioHelpButton, StudioOnboardingCard, StudioOnboardingModal } from './components/StudioOnboarding';
 import { canonicalStudioUrl, STUDIO_VERSION, STUDIO_AREAS, studioAreaFor, studioLocation, canAccessStudioDestination, normalizeStudioTab } from './services/studioNavigation';
+import { StudioFlyoutNavigation } from './components/StudioFlyoutNavigation';
+import { useStudioFlyout } from './context/StudioFlyoutContext';
+import { studioNavigationItems } from './services/studioNavigationPresentation';
 import { StudioNavigationMode, StudioTwoLevelNavigation, StudioLocationTitle } from './components/StudioTwoLevelNavigation';
 import { getAuthHeaders } from './services/apiClient';
 import { SignOutIcon, StudioAccountMenu } from './components/StudioAccountMenu';
@@ -140,14 +143,18 @@ interface SidebarNavProps {
   setIsMobileSidebarOpen: (open: boolean) => void;
   userRole?: string;
   isSuperAdmin: boolean;
+  flyout: boolean;
+  intelligenceView: string;
+  onIntelligenceView: (view: string) => void;
 }
 
-const SidebarNav: React.FC<SidebarNavProps> = ({
+const SidebarNavItems: React.FC<SidebarNavProps> = ({
   activeTab,
   setActiveTab,
   setIsMobileSidebarOpen,
   userRole,
-  isSuperAdmin
+  isSuperAdmin,
+  flyout
 }) => {
   const { isFeatureEnabled } = useFeatureFlags();
   const normalizedRole = isSuperAdmin ? 'SUPERADMIN' : normalizeStudioRole(userRole);
@@ -157,8 +164,9 @@ const SidebarNav: React.FC<SidebarNavProps> = ({
     items: STUDIO_AREAS.filter(area => area.category === category && canAccessStudioDestination(area.tab, normalizedRole, isFeatureEnabled))
   })).filter(group => group.items.length);
 
+  const controls = useStudioFlyout();
   return (
-    <nav id="studio-primary-nav" className="sidebar-nav" aria-label="Áreas do Studio">
+    <nav ref={controls?.navRef} id="studio-primary-nav" className="sidebar-nav" aria-label="Áreas do Studio">
       <StudioFavoritesNav role={normalizedRole} onCloseMobile={() => setIsMobileSidebarOpen(false)} />
       {filteredGroups.map((group, gIdx) => (
         <div key={gIdx}>
@@ -173,11 +181,12 @@ const SidebarNav: React.FC<SidebarNavProps> = ({
                 className={`nav-item-btn ${isItemActive ? 'active' : ''}`}
                 aria-current={isItemActive ? 'page' : undefined}
                 aria-label={studioLocation(item.tab).area}
-                title={studioLocation(item.tab).area}
+                title={flyout ? undefined : studioLocation(item.tab).area}
                 onClick={() => {
                   setActiveTab(item.tab);
                   setIsMobileSidebarOpen(false);
                 }}
+                {...controls?.buttonProps(item.tab, studioLocation(item.tab).area)}
               >
                 <div className="nav-item-left">
                   <IconComponent />
@@ -190,6 +199,26 @@ const SidebarNav: React.FC<SidebarNavProps> = ({
       ))}
     </nav>
   );
+};
+
+const SidebarNav: React.FC<SidebarNavProps> = props => {
+  const { isFeatureEnabled } = useFeatureFlags();
+  const role = props.isSuperAdmin ? 'SUPERADMIN' : normalizeStudioRole(props.userRole);
+  const accessKey = role + JSON.stringify(STUDIO_AREAS.map(area => studioNavigationItems(area.tab, role, isFeatureEnabled)));
+  const selected = (keyboard: boolean) => {
+    props.setIsMobileSidebarOpen(false);
+    if (keyboard) requestAnimationFrame(() => document.getElementById('studio-main-content')?.focus({ preventScroll: true }));
+  };
+  if (!props.flyout) return <SidebarNavItems {...props} />;
+  return <StudioFlyoutNavigation
+    key={accessKey}
+    activeTab={props.activeTab}
+    intelligenceView={props.intelligenceView}
+    role={role}
+    onNavigate={props.setActiveTab}
+    onIntelligenceView={props.onIntelligenceView}
+    onSelected={selected}
+  ><SidebarNavItems {...props} /></StudioFlyoutNavigation>;
 };
 
 function App() {
@@ -798,8 +827,8 @@ function App() {
         membersCount={dashboardStats.membersCount}
         brandingConfigured={Boolean(churchSettings.logo_icon_url || (churchSettings.church_name && churchSettings.church_name !== 'Minha Igreja'))}
       >
-      <StudioNavigationMode key={`${selectedOrganization.id}:${userProfile?.id || 'studio-user'}`} preferenceKey={`faithhub_studio_navigation:${selectedOrganization.id}:${userProfile?.id || 'studio-user'}`}>{(twoLevelEnabled, primaryCollapsed, togglePrimary) => (
-      <div className={`app-container ${twoLevelEnabled ? 'studio-two-level' : ''} ${twoLevelEnabled && primaryCollapsed ? 'studio-primary-collapsed' : ''}`} data-studio-version={STUDIO_VERSION} style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+      <StudioNavigationMode key={`${selectedOrganization.id}:${userProfile?.id || 'studio-user'}`} preferenceKey={`faithhub_studio_navigation:${selectedOrganization.id}:${userProfile?.id || 'studio-user'}`}>{(twoLevelEnabled, primaryCollapsed, togglePrimary, presentation) => (
+      <div className={`app-container ${presentation === 'flyout' ? 'studio-flyout-mode' : ''} ${twoLevelEnabled ? 'studio-two-level' : ''} ${twoLevelEnabled && primaryCollapsed ? 'studio-primary-collapsed' : ''}`} data-studio-version={STUDIO_VERSION} style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
       
       {/* ========================================================
           MASTER ADMIN IMPERSONATION BANNER (TOP BAR)
@@ -906,7 +935,7 @@ function App() {
             </div>
           </div>
 
-          {twoLevelEnabled && <button type="button" className="studio-primary-collapse" onClick={togglePrimary} aria-expanded={!primaryCollapsed} aria-controls="studio-primary-nav" aria-label={primaryCollapsed ? 'Expandir menus' : 'Recolher menus'} title={primaryCollapsed ? 'Expandir menus' : 'Recolher menus'}>
+          {twoLevelEnabled && presentation !== 'flyout' && <button type="button" className="studio-primary-collapse" onClick={togglePrimary} aria-expanded={!primaryCollapsed} aria-controls="studio-primary-nav" aria-label={primaryCollapsed ? 'Expandir menus' : 'Recolher menus'} title={primaryCollapsed ? 'Expandir menus' : 'Recolher menus'}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>{primaryCollapsed ? <path d="m13 9 3 3-3 3"/> : <path d="m16 9-3 3 3 3"/>}</svg>
             <span className="studio-collapse-label">Recolher menus</span>
           </button>}
@@ -1028,6 +1057,10 @@ function App() {
 
           {/* Navigation Categories */}
           <SidebarNav
+            key={`${selectedOrganization.id}:${selectedCampusId}:${activeTab}:${intelligenceView}:${isMobileSidebarOpen}:${presentation}`}
+            flyout={presentation === 'flyout'}
+            intelligenceView={intelligenceView}
+            onIntelligenceView={navigateToIntelligenceView}
             activeTab={activeTab}
             setActiveTab={navigateToTab}
             setIsMobileSidebarOpen={setIsMobileSidebarOpen}
@@ -1061,7 +1094,7 @@ function App() {
             {signOutError && <p className="studio-sign-out-error" role="alert">{signOutError}</p>}
           </div>
         </aside>
-        {twoLevelEnabled && <StudioTwoLevelNavigation
+        {twoLevelEnabled && presentation !== 'flyout' && <StudioTwoLevelNavigation
           activeTab={activeTab}
           role={isSuperAdmin ? 'SUPERADMIN' : (userProfile?.role || 'MEMBER')}
           intelligenceView={intelligenceView}
@@ -1072,7 +1105,7 @@ function App() {
         {/* ========================================================
             MAIN CONTENT AREA
             ======================================================== */}
-        <main className="main-content">
+        <main id="studio-main-content" className="main-content" tabIndex={-1}>
           {/* Top Header Bar */}
           <header className="topbar">
             <div className="topbar-left">

@@ -9,7 +9,8 @@ const roles = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'TREASURER', 'LEADER', 'VOLUNTEE
 const authModule = 'virtual:studio-navigation-preview-auth';
 
 /** Isolated local preview: real UI, synthetic session/data and no cloud API URL. */
-export async function startNavigationPreview({ port = 5194 } = {}) {
+export async function startNavigationPreview({ port = 5194, layout = 'current' } = {}) {
+  if (!['current', 'flyout'].includes(layout)) throw Error('UNKNOWN_PREVIEW_LAYOUT');
   const origin = `http://127.0.0.1:${port}`;
   const flags = Object.fromEntries([...readFileSync(path.join(root, 'src/config/studioDestinations.ts'), 'utf8').matchAll(/featureFlag: '([^']+)'/g)].map(match => [match[1], true]));
   for (const key of ['intelligence.overview', 'intelligence.alerts', 'intelligence.alerts_advanced', 'intelligence.actions', 'intelligence.capacities', 'intelligence.operations', 'intelligence.calendar', 'intelligence.history', 'intelligence.reports', 'intelligence.activation', 'intelligence.member_journey', 'intelligence.goals', 'intelligence.finance', 'intelligence.multicampus', 'financial.accounts_ledger']) flags[key] = true;
@@ -44,7 +45,8 @@ export async function startNavigationPreview({ port = 5194 } = {}) {
         `;
       },
       transformIndexHtml(html) {
-        return html.replace('</head>', '<style>body:before{content:"PRÉVIA LOCAL · DADOS FICTÍCIOS · ALTERAÇÕES BLOQUEADAS";display:block;padding:8px 12px;background:#e0f2eb;color:#115e59;text-align:center;font:600 11px system-ui;letter-spacing:.05em}</style></head>');
+        const label = layout === 'flyout' ? 'PRÉVIA LOCAL · MENU FLUTUANTE · DADOS FICTÍCIOS · ALTERAÇÕES BLOQUEADAS' : 'PRÉVIA LOCAL · DADOS FICTÍCIOS · ALTERAÇÕES BLOQUEADAS';
+        return html.replace('</head>', `<style>body:before{content:"${label}";display:block;padding:8px 12px;background:#e0f2eb;color:#115e59;text-align:center;font:600 11px system-ui;letter-spacing:.05em}</style></head>`);
       },
       configureServer(vite) {
         vite.middlewares.use('/__studio-preview', (req, res) => {
@@ -59,7 +61,8 @@ export async function startNavigationPreview({ port = 5194 } = {}) {
           else if (route === '/feature-flags') {
             const enabled = { ...flags, 'studio.two_level_navigation': mode !== 'off' };
             if (scope === 'kids') for (const key of Object.keys(enabled)) if (key.endsWith('.module_enabled') && key !== 'kids.module_enabled') enabled[key] = false;
-            payload = { flags: enabled, catalog: [], configs: {}, plan: 'ENTERPRISE' };
+            const configuredMode = url.searchParams.get('preview_mode') || (layout === 'flyout' ? 'flyout' : 'sidebar');
+            payload = { flags: enabled, catalog: [], configs: { 'studio.two_level_navigation': { navigation_mode: configuredMode } }, plan: 'ENTERPRISE' };
           }
           else if (route === '/campuses') payload = { data: campuses };
           else if (route === '/kids/sessions') payload = { sessions: [], has_more: false };
@@ -80,6 +83,7 @@ export async function startNavigationPreview({ port = 5194 } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const { origin } = await startNavigationPreview();
+  const flyout = process.argv.includes('--flyout');
+  const { origin } = await startNavigationPreview({ port: flyout ? 5196 : 5194, layout: flyout ? 'flyout' : 'current' });
   console.log(`Prévia local: ${origin}/?tab=membros`);
 }
