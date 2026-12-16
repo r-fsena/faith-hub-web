@@ -5,6 +5,7 @@ import { ProposalComposer, type ProposalDraft, type CreatedProposal } from '../c
 import { FeatureFlagProvider } from '../context/FeatureFlagContext';
 import { PublicJourneyRequests } from '../components/PublicJourney';
 import { getAuthHeaders } from '../services/apiClient';
+import EventPlatformSettings from './event-studio/EventPlatformSettings';
 
 type MasterTab = 'orgs' | 'proposals' | 'subscriptions' | 'plans' | 'master_users' | 'journey';
 
@@ -86,9 +87,10 @@ interface OrganizationSelectorProps {
   onSignOut: () => void;
   userName: string;
   userEmail?: string;
+  userRole?: string;
 }
 
-export const OrganizationSelector: React.FC<OrganizationSelectorProps> = ({ onSelectOrg, onSignOut, userName, userEmail }) => {
+export const OrganizationSelector: React.FC<OrganizationSelectorProps> = ({ onSelectOrg, onSignOut, userName, userEmail, userRole }) => {
   const [activeTab, setActiveTab] = useState<MasterTab>('orgs');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   
@@ -1273,6 +1275,7 @@ export const OrganizationSelector: React.FC<OrganizationSelectorProps> = ({ onSe
                   </table>
                 </div>
               )}
+              <EventPlatformSettings userRole={userRole} />
             </div>
           )}
 

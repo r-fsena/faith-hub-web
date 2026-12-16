@@ -2,6 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { fetchAuthSession } from 'aws-amplify/auth';
 import './Broadcasts.css';
+import { useFeatureFlags } from '../context/FeatureFlagContext';
+import EventWorkspace from './event-studio/EventWorkspace';
+import { normalizeRole } from '../config/userRoles';
 
 const CalendarIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
@@ -35,9 +38,20 @@ type EventData = {
 interface EventsProps {
   selectedCampusId?: string;
   selectedOrganization?: any;
+  userRole?: string;
 }
 
-export default function Events({ selectedCampusId = 'all', selectedOrganization }: EventsProps) {
+export default function Events({ selectedCampusId = 'all', selectedOrganization, userRole = 'MEMBER' }: EventsProps) {
+  const { isFeatureEnabled } = useFeatureFlags();
+  const canManageEvents = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'LEADER'].includes(normalizeRole(userRole));
+  const canAttendEvents = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'TREASURER', 'LEADER'].includes(normalizeRole(userRole));
+  const canWithdrawEvents = ['SUPERADMIN', 'PASTOR', 'ADMIN'].includes(normalizeRole(userRole));
+  const commerceV2 = isFeatureEnabled('events.commerce_v2', false);
+  const [workspaceEvent, setWorkspaceEvent] = useState<any>(null);
+  const [historyOnly, setHistoryOnly] = useState(false);
+  const [historyOrders, setHistoryOrders] = useState<any[]>([]);
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
+  const [historyMessage, setHistoryMessage] = useState('');
   const [events, setEvents] = useState<EventData[]>([]);
   const [loading, setLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -47,6 +61,7 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
 
   // Validador de Portaria Web
   const [showValidatorModal, setShowValidatorModal] = useState(false);
+  const [validatorEventId, setValidatorEventId] = useState<string | undefined>();
   const [validatorCode, setValidatorCode] = useState('');
   const [validatorLoading, setValidatorLoading] = useState(false);
   const [validatorResult, setValidatorResult] = useState<any | null>(null);
@@ -94,7 +109,9 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
         headers,
         body: JSON.stringify({
           token: validatorCode.trim(),
-          scanned_by: 'Painel Web Admin'
+          ...(validatorEventId ? { event_id: validatorEventId } : {}),
+          organization_id: selectedOrganization?.id || 'org_default',
+          ...(selectedCampusId !== 'all' ? { campus_id: selectedCampusId } : {})
         })
       });
       const data = await res.json();
@@ -114,7 +131,7 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
 
   useEffect(() => {
     loadEvents();
-  }, [selectedCampusId, selectedOrganization]);
+  }, [selectedCampusId, selectedOrganization, canAttendEvents]);
 
   const getAuthHeaders = async (): Promise<Record<string, string>> => {
     try {
@@ -123,7 +140,9 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
       if (token) {
         return {
           'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'x-organization-id': selectedOrganization?.id || 'org_default',
+          ...(selectedCampusId !== 'all' ? { 'x-campus-id': selectedCampusId } : {})
         };
       }
       return { 'Content-Type': 'application/json' };
@@ -138,7 +157,7 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
       const headers = await getAuthHeaders();
       const orgId = selectedOrganization?.id || 'org_default';
       const campusParam = selectedCampusId !== 'all' ? `&campus_id=${selectedCampusId}` : '';
-      const res = await fetch(`${API_URL}/events?organization_id=${orgId}${campusParam}`, { headers });
+      const res = await fetch(`${API_URL}/events?admin=${canAttendEvents ? 'true' : 'false'}&organization_id=${encodeURIComponent(orgId)}${campusParam}`, { headers });
       if (res.ok) {
         const data = await res.json();
         setEvents(data.data || []);
@@ -146,18 +165,6 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
-    }
-  };
-
-  const generateMock = async () => {
-    try {
-      setLoading(true);
-      const headers = await getAuthHeaders();
-      await fetch(`${API_URL}/events/mock`, { method: 'POST', headers });
-      loadEvents();
-    } catch(err) {
-      console.error(err);
       setLoading(false);
     }
   };
@@ -195,10 +202,10 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm("Remover permanentemente este evento/curso e todos os seus lotes?")) return;
+    if (!window.confirm("Retirar este evento de publicação? Pedidos, ingressos e histórico serão preservados.")) return;
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`${API_URL}/events/${id}`, { method: 'DELETE', headers });
+      const res = await fetch(`${API_URL}/events/${id}?organization_id=${encodeURIComponent(selectedOrganization?.id || 'org_default')}`, { method: 'DELETE', headers });
       if (res.ok) {
          loadEvents();
       }
@@ -208,6 +215,8 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
   };
 
   const openNewModal = () => {
+    setHistoryOnly(false); setHistoryOrders([]);
+    setWorkspaceEvent(null);
     const today = new Date().toISOString().split('T')[0];
     setFormData({ 
       id: '', 
@@ -229,6 +238,8 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
   };
 
   const openEditModal = (s: any) => {
+    setHistoryOnly(false); setHistoryOrders([]);
+    setWorkspaceEvent(s);
     setFormData({
       id: s.id,
       type: s.type || 0,
@@ -250,23 +261,41 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
     setShowModal(true);
   };
 
+  const openHistoricalInscriptions = async (ev: EventData, click: React.MouseEvent) => {
+    click.stopPropagation();
+    if (!canAttendEvents || !ev.id || loadingHistoryId) return;
+    setLoadingHistoryId(ev.id); setHistoryMessage('');
+    try {
+      const params = new URLSearchParams({ organization_id: selectedOrganization?.id || 'org_default' });
+      const res = await fetch(`${API_URL}/events/${encodeURIComponent(ev.id)}/orders?${params}`, { headers: await getAuthHeaders() });
+      const body = await res.json();
+      if (!res.ok) throw Error(body.message || 'Não foi possível consultar o histórico de inscrições.');
+      if (!Array.isArray(body.data) || !body.data.length) { setHistoryMessage('Este evento ainda não possui pedidos na nova jornada de inscrições.'); return; }
+      setWorkspaceEvent(ev); setHistoryOrders(body.data); setHistoryOnly(true); setShowModal(true);
+    } catch (error) { setHistoryMessage((error as Error).message); }
+    finally { setLoadingHistoryId(null); }
+  };
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files?.[0]) return;
     const file = e.target.files[0];
     
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) { alert('Escolha JPG, PNG ou WebP de até 5 MB.'); return; }
     setUploadingImage(true);
     try {
        const headers = await getAuthHeaders();
-       const res = await fetch(`${API_URL}/upload-url?contentType=${encodeURIComponent(file.type)}&prefix=events`, { headers });
-       const { uploadUrl, url } = await res.json();
+       const res = await fetch(`${API_URL}/upload-url?contentType=${encodeURIComponent(file.type)}&prefix=events&organization_id=${encodeURIComponent(selectedOrganization?.id || 'org_default')}`, { headers });
+       const { uploadUrl, publicUrl, fileUrl, message } = await res.json();
+       if (!res.ok || !uploadUrl || !(publicUrl || fileUrl)) throw Error(message || 'Falha ao preparar imagem.');
 
-       await fetch(uploadUrl, {
+       const sent = await fetch(uploadUrl, {
          method: 'PUT',
          headers: { 'Content-Type': file.type },
          body: file
        });
 
-       setFormData(prev => ({ ...prev, image_url: url }));
+       if (!sent.ok) throw Error('Falha ao enviar imagem.');
+       setFormData(prev => ({ ...prev, image_url: publicUrl || fileUrl }));
     } catch(err) {
        console.error("Erro no upload", err);
        alert("Erro ao realizar upload da imagem.");
@@ -290,7 +319,7 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
   };
 
   return (
-    <div className="broadcasts-container animate-fade-in">
+    <div className="broadcasts-container events-module animate-fade-in">
       {/* Top Page Header */}
       <div className="card-header-row" style={{ paddingBottom: 20, borderBottom: '1px solid var(--panel-border)', marginBottom: 24 }}>
         <div>
@@ -302,6 +331,7 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
             className="btn-secondary" 
             onClick={() => {
               setShowValidatorModal(true);
+              setValidatorEventId(undefined);
               setValidatorResult(null);
               setValidatorCode('');
             }}
@@ -309,15 +339,13 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
           >
             <span>📸</span> Validador de Portaria
           </button>
-          <button className="btn-secondary" onClick={generateMock}>
-            Carregar Dados Mock
-          </button>
-          <button className="btn-primary" onClick={openNewModal}>
+          {canManageEvents && <button className="btn-primary" onClick={openNewModal}>
             <PlusIcon /> Criar Evento ou Curso
-          </button>
+          </button>}
         </div>
       </div>
 
+      {historyMessage && <div className="event-notice" role="status">{historyMessage}</div>}
       {/* Events Mural */}
       <div className="broadcast-mural">
         {loading ? (
@@ -356,14 +384,14 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
                        </span>
                      )}
                    </div>
-                   <button 
+                   {canWithdrawEvents && <button
                      className="action-circle-btn" 
                      style={{ position: 'absolute', top: 10, right: 10, width: 32, height: 32, background: 'rgba(255,255,255,0.9)' }} 
                      onClick={(e) => handleDelete(ev.id, e)}
-                     title="Excluir"
+                     title="Retirar de publicação"
                    >
                      <TrashIcon />
-                   </button>
+                   </button>}
                 </div>
                 
                 <div style={{ padding: 20 }}>
@@ -378,6 +406,7 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
                     <div style={{ color: 'var(--accent-primary)', fontWeight: 700, marginTop: 4 }}>
                       🎟️ {ev.lots?.length || 0} Lote(s) de Capacidade
                     </div>
+                    {!commerceV2 && canAttendEvents && <button type="button" className="btn-secondary" disabled={loadingHistoryId !== null} onClick={click => void openHistoricalInscriptions(ev, click)}>{loadingHistoryId === ev.id ? 'Consultando inscrições…' : 'Inscrições anteriores'}</button>}
                   </div>
                 </div>
               </div>
@@ -389,7 +418,12 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization 
       {/* ========================================================
           MODAL STUDIO (2-Column Horizontal Split Architecture)
           ======================================================== */}
-      {showModal && createPortal(
+      {showModal && (commerceV2 || historyOnly) && createPortal(
+        <div className="modal-overlay event-workspace-overlay animate-fade-in">
+          <EventWorkspace event={workspaceEvent} historyOnly={historyOnly} initialOrders={historyOrders} organizationId={selectedOrganization?.id || 'org_default'} campusId={selectedCampusId} apiUrl={API_URL} userRole={userRole} getHeaders={getAuthHeaders} onClose={() => setShowModal(false)} onSaved={loadEvents} onPortaria={eventId => { setValidatorEventId(eventId); setShowValidatorModal(true); setValidatorResult(null); setValidatorCode(''); }} />
+        </div>, document.body
+      )}
+      {showModal && !commerceV2 && !historyOnly && createPortal(
         <div className="modal-overlay animate-fade-in" onClick={() => setShowModal(false)}>
           <div className="modal-studio-container" onClick={e => e.stopPropagation()}>
             
