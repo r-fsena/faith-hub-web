@@ -110,6 +110,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
     await open('?carousel=off&pageFail=once');
     await clickText('.event-workspace-tabs button', 'Página pública');
     await page.waitForSelector('.event-page-load-state button');
+    await page.waitForSelector('.event-notice[role=alert]');
     assert.ok((await page.$eval('.event-notice[role=alert]', element => element.textContent)).includes('Falha temporária'));
     await clickText('.event-page-load-state button', 'Tentar novamente');
     await page.waitForSelector('.event-page-grid'); await page.$eval('.event-block summary', summary => summary.click());
