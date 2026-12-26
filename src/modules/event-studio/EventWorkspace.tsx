@@ -11,7 +11,7 @@ import EventPagePreview from './EventPagePreview';
 type Lot = { id?: string; name: string; price: number; total_capacity: number; available_capacity?: number; category_id: string | null; sort_order: number; status: string; sales_start_date: string; sales_end_date: string; sales_window_version: number; auto_closed_at?: string | null; reopen?: boolean };
 type EventForm = { id: string; type: number; title: string; description: string; image_url: string; video_url: string; start_date: string; end_date: string; location: string; status: string; is_featured: boolean; show_as_popup: boolean; notify_members: boolean; sales_timezone: string; lot_auto_transition: boolean; lot_auto_transition_trigger: string; caravan_enabled: boolean; caravan_min_size: number; caravan_max_size: number; caravan_discount_bps: number; caravan_max_per_buyer: number; capacity: number | ''; lots: Lot[]; campus_id?: string };
 type PageState = { revision: number; published_revision: number | null; document: EventPageDocument; published_document?: EventPageDocument | null; public_url?: string };
-type Props = { historyOnly?: boolean; initialOrders?: any[]; userRole?: string; event: any; organizationId: string; campusId: string; apiUrl: string; getHeaders: () => Promise<Record<string, string>>; onClose: () => void; onSaved: () => void; onPortaria: (eventId?: string) => void };
+type Props = { historyOnly?: boolean; initialOrders?: any[]; userRole?: string; event: any; organizationId: string; campusId: string; campuses?: Array<{ id: string; name: string }>; apiUrl: string; getHeaders: () => Promise<Record<string, string>>; onClose: () => void; onSaved: () => void; onPortaria: (eventId?: string) => void };
 const caravanModeLabel = (mode?: string | null) => mode === 'INDIVIDUAL' ? 'Cada participante paga o seu' : mode === 'CENTRAL' ? 'Pagamento pelo responsável' : 'Compra em grupo';
 const currencyValue = (cents: unknown) => cents === null || cents === undefined ? '—' : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(cents) / 100);
 const settlementFee = (settlement: any): number | null => {
@@ -82,7 +82,7 @@ export default function EventWorkspace(props: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [page, setPage] = useState<PageState>({ revision: 0, published_revision: null, document: defaultEventPage(props.event) });
+  const [page, setPage] = useState<PageState>(() => ({ revision: 0, published_revision: null, document: defaultEventPage(form) }));
   const [pageLoaded, setPageLoaded] = useState(false);
   const [pageDirty, setPageDirty] = useState(false);
   const pageDirtyRef = useRef(pageDirty); pageDirtyRef.current = pageDirty;
@@ -91,6 +91,7 @@ export default function EventWorkspace(props: Props) {
   const [orders, setOrders] = useState<any[]>(props.initialOrders || []);
   const [inscriptionView, setInscriptionView] = useState('Pessoas');
   const canEditEvent = !props.historyOnly && ['SUPERADMIN', 'PASTOR', 'ADMIN', 'LEADER'].includes(normalizeRole(props.userRole));
+  const eventCampusId = form.campus_id || (props.campusId === 'all' ? '' : props.campusId);
   const canSeeRegistrations = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'TREASURER', 'LEADER'].includes(normalizeRole(props.userRole));
   const canManageFinance = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'TREASURER'].includes(normalizeRole(props.userRole));
   const pagesEnabled = canEditEvent && isFeatureEnabled('events.public_pages', false);
@@ -154,7 +155,8 @@ export default function EventWorkspace(props: Props) {
     try {
       if (!form.title.trim() || !form.location.trim() || !form.start_date || !form.end_date) { setTab('Informações'); throw Error('Preencha nome, local e datas do evento.'); }
       if (form.end_date < form.start_date) throw Error('O fim do evento deve ser posterior ao início.');
-      const payload = { ...form, capacity: form.capacity === '' ? null : form.capacity, campus_id: form.campus_id || (props.campusId === 'all' ? 'campus_sede' : props.campusId), lots: form.lots.map(l => ({ ...l, sales_start_date: l.sales_window_version === 2 ? wallClockToUtc(l.sales_start_date, form.sales_timezone) : l.sales_start_date || null, sales_end_date: l.sales_window_version === 2 ? wallClockToUtc(l.sales_end_date, form.sales_timezone) : l.sales_end_date || null })) };
+      if (!eventCampusId) { setTab('Informações'); throw Error('Selecione a unidade do evento.'); }
+      const payload = { ...form, capacity: form.capacity === '' ? null : form.capacity, campus_id: eventCampusId, lots: form.lots.map(l => ({ ...l, sales_start_date: l.sales_window_version === 2 ? wallClockToUtc(l.sales_start_date, form.sales_timezone) : l.sales_start_date || null, sales_end_date: l.sales_window_version === 2 ? wallClockToUtc(l.sales_end_date, form.sales_timezone) : l.sales_end_date || null })) };
       const body = await api('/events', 'POST', payload);
       if (!body.id) throw Error('O servidor não confirmou o evento salvo.');
       committed = true;
@@ -229,6 +231,7 @@ export default function EventWorkspace(props: Props) {
           <h3>Informações do evento</h3><div className="event-form-grid">
             <label>Nome oficial<input required maxLength={255} value={form.title} onChange={e => update('title', e.target.value)} /></label>
             <label>Tipo<select value={form.type} onChange={e => update('type', Number(e.target.value))}><option value={0}>Evento / encontro</option><option value={1}>Curso / trilha</option></select></label>
+            {props.campusId === 'all' && (!form.id || !form.campus_id) && <label>Unidade<select required value={eventCampusId} onChange={e => update('campus_id', e.target.value)}><option value="">Selecione uma unidade</option>{(props.campuses || []).map(campus => <option key={campus.id} value={campus.id}>{campus.name}</option>)}</select></label>}
             <label>Data de início<input required type="date" value={form.start_date} onChange={e => update('start_date', e.target.value)} /></label>
             <label>Data de término<input required type="date" min={form.start_date} value={form.end_date} onChange={e => update('end_date', e.target.value)} /></label>
             <label className="event-span">Descrição<textarea rows={4} maxLength={8000} value={form.description} onChange={e => update('description', e.target.value)} /></label>

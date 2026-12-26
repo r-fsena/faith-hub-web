@@ -37,11 +37,12 @@ type EventData = {
 
 interface EventsProps {
   selectedCampusId?: string;
+  campuses?: Array<{ id: string; name: string }>;
   selectedOrganization?: any;
   userRole?: string;
 }
 
-export default function Events({ selectedCampusId = 'all', selectedOrganization, userRole = 'MEMBER' }: EventsProps) {
+export default function Events({ selectedCampusId = 'all', campuses = [], selectedOrganization, userRole = 'MEMBER' }: EventsProps) {
   const { isFeatureEnabled } = useFeatureFlags();
   const canManageEvents = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'LEADER'].includes(normalizeRole(userRole));
   const canAttendEvents = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'TREASURER', 'LEADER'].includes(normalizeRole(userRole));
@@ -420,7 +421,7 @@ export default function Events({ selectedCampusId = 'all', selectedOrganization,
           ======================================================== */}
       {showModal && (commerceV2 || historyOnly) && createPortal(
         <div className="modal-overlay event-workspace-overlay animate-fade-in">
-          <EventWorkspace event={workspaceEvent} historyOnly={historyOnly} initialOrders={historyOrders} organizationId={selectedOrganization?.id || 'org_default'} campusId={selectedCampusId} apiUrl={API_URL} userRole={userRole} getHeaders={getAuthHeaders} onClose={() => setShowModal(false)} onSaved={loadEvents} onPortaria={eventId => { setValidatorEventId(eventId); setShowValidatorModal(true); setValidatorResult(null); setValidatorCode(''); }} />
+          <EventWorkspace event={workspaceEvent} historyOnly={historyOnly} initialOrders={historyOrders} organizationId={selectedOrganization?.id || 'org_default'} campusId={selectedCampusId} campuses={campuses} apiUrl={API_URL} userRole={userRole} getHeaders={getAuthHeaders} onClose={() => setShowModal(false)} onSaved={loadEvents} onPortaria={eventId => { setValidatorEventId(eventId); setShowValidatorModal(true); setValidatorResult(null); setValidatorCode(''); }} />
         </div>, document.body
       )}
       {showModal && !commerceV2 && !historyOnly && createPortal(

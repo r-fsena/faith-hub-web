@@ -1542,7 +1542,7 @@ function App() {
                 />
               )}
               {activeTab === 'estudos' && <Studies selectedCampusId={selectedCampusId} selectedOrganization={selectedOrganization} />}
-              {activeTab === 'eventos' && <Events selectedCampusId={selectedCampusId} selectedOrganization={selectedOrganization} userRole={isSuperAdmin ? 'SUPERADMIN' : userProfile?.role} />}
+              {activeTab === 'eventos' && <Events selectedCampusId={selectedCampusId} campuses={campuses} selectedOrganization={selectedOrganization} userRole={isSuperAdmin ? 'SUPERADMIN' : userProfile?.role} />}
               {activeTab === 'devocionais' && (
                 <Devotionals 
                   selectedCampusId={selectedCampusId} 
