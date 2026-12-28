@@ -52,9 +52,9 @@ const savedEvent = {
   lots: [{ id: 'lot-a', name: 'Lote existente', price: 0, total_capacity: 50, available_capacity: 30, sales_window_version: 2 }],
 };
 
-function render(event, flagsEnabled, campusId = 'campus-a') {
+function render(event, flagsEnabled, campusId = 'campus-a', userRole = 'ADMIN') {
   return renderToStaticMarkup(React.createElement(components.get(flagsEnabled), {
-    event, organizationId: 'org-a', campusId, campuses, userRole: 'ADMIN',
+    event, organizationId: 'org-a', campusId, campuses, userRole,
     apiUrl: 'https://unused.example.test',
     getHeaders: async () => { throw Error('Rendering must not request credentials'); },
     onClose() {}, onSaved() {}, onPortaria() {},
@@ -95,4 +95,11 @@ test('editing an existing unit-scoped event from all-units view does not offer a
   const html = render(savedEvent, true, 'all');
   assert.ok(html.includes('<h2>Encontro existente</h2>'));
   assert.ok(!html.includes('Selecione uma unidade'));
+});
+
+test('financial binding tab requires a saved event, financial role and rollout flag', () => {
+  for (const userRole of ['ADMIN', 'TREASURER', 'SUPERADMIN', 'PASTOR']) assert.ok(render(savedEvent, true, 'campus-a', userRole).includes('>Financeiro</button>'));
+  for (const userRole of ['LEADER', 'MEMBER', 'VOLUNTEER']) assert.ok(!render(savedEvent, true, 'campus-a', userRole).includes('>Financeiro</button>'));
+  assert.ok(!render(null, true).includes('>Financeiro</button>'));
+  assert.ok(!render(savedEvent, false).includes('>Financeiro</button>'));
 });
