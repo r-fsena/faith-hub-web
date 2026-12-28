@@ -4,6 +4,7 @@ import { fetchAuthSession } from 'aws-amplify/auth';
 import './Broadcasts.css';
 import { useFeatureFlags } from '../context/FeatureFlagContext';
 import EventWorkspace from './event-studio/EventWorkspace';
+import EventReceiverSettings from './event-studio/EventReceiverSettings';
 import { normalizeRole } from '../config/userRoles';
 
 const CalendarIcon = () => (
@@ -40,9 +41,10 @@ interface EventsProps {
   campuses?: Array<{ id: string; name: string }>;
   selectedOrganization?: any;
   userRole?: string;
+  canManageOrganizationRecipients?: boolean;
 }
 
-export default function Events({ selectedCampusId = 'all', campuses = [], selectedOrganization, userRole = 'MEMBER' }: EventsProps) {
+export default function Events({ selectedCampusId = 'all', campuses = [], selectedOrganization, userRole = 'MEMBER', canManageOrganizationRecipients = false }: EventsProps) {
   const { isFeatureEnabled } = useFeatureFlags();
   const canManageEvents = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'LEADER'].includes(normalizeRole(userRole));
   const canAttendEvents = ['SUPERADMIN', 'PASTOR', 'ADMIN', 'TREASURER', 'LEADER'].includes(normalizeRole(userRole));
@@ -346,6 +348,7 @@ export default function Events({ selectedCampusId = 'all', campuses = [], select
         </div>
       </div>
 
+      {selectedOrganization?.id && <EventReceiverSettings organizationId={selectedOrganization.id} campusId={selectedCampusId} campuses={campuses} userRole={userRole} canManageOrganizationRecipients={canManageOrganizationRecipients} />}
       {historyMessage && <div className="event-notice" role="status">{historyMessage}</div>}
       {/* Events Mural */}
       <div className="broadcast-mural">
